@@ -1,0 +1,377 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string
+        && slug.size() >= 2
+        && slug.size() <= 96
+        && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidSafeUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (
+          url == ''
+          || url.matches('^/[a-zA-Z0-9_./\\-]+$')
+          || url.matches('^https://[^\\s]+$')
+        );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'rabifreefire83@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['superadmin', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'description', 'type', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'slug', 'description', 'type', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 64 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.description is string && data.description.size() <= 240
+        && data.type in ['game', 'app', 'both']
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringArray(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 500));
+    }
+
+    function isValidGame(data) {
+      return data.keys().hasAll([
+          'slug', 'name', 'type', 'shortDescription', 'fullDescription', 'features',
+          'categoryId', 'categoryName', 'developer', 'version', 'fileSizeLabel',
+          'fileSizeBytes', 'androidRequirement', 'architecture', 'packageName',
+          'apkFileId', 'sha256', 'iconUrl', 'bannerUrl', 'screenshots', 'accentTone',
+          'rating', 'downloadCount', 'releaseDate', 'published', 'featured', 'trending',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'name', 'type', 'shortDescription', 'fullDescription', 'features',
+          'categoryId', 'categoryName', 'developer', 'version', 'fileSizeLabel',
+          'fileSizeBytes', 'androidRequirement', 'architecture', 'packageName',
+          'apkFileId', 'sha256', 'iconUrl', 'bannerUrl', 'screenshots', 'accentTone',
+          'rating', 'downloadCount', 'releaseDate', 'published', 'featured', 'trending',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidSlug(data.slug)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.type in ['game', 'app']
+        && data.shortDescription is string && data.shortDescription.size() >= 10 && data.shortDescription.size() <= 220
+        && data.fullDescription is string && data.fullDescription.size() >= 20 && data.fullDescription.size() <= 4000
+        && isValidStringArray(data.features, 12)
+        && data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64 && data.categoryId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60
+        && data.developer is string && data.developer.size() >= 1 && data.developer.size() <= 80
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.fileSizeLabel is string && data.fileSizeLabel.size() >= 1 && data.fileSizeLabel.size() <= 32
+        && data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 5368709120
+        && data.androidRequirement is string && data.androidRequirement.size() >= 1 && data.androidRequirement.size() <= 40
+        && data.architecture is string && data.architecture.size() >= 1 && data.architecture.size() <= 40
+        && data.packageName is string && data.packageName.size() >= 3 && data.packageName.size() <= 120 && data.packageName.matches('^[a-zA-Z0-9._\\-]+$')
+        && data.apkFileId is string && data.apkFileId.size() >= 1 && data.apkFileId.size() <= 128 && data.apkFileId.matches('^[a-zA-Z0-9._\\-]+$')
+        && data.sha256 is string && data.sha256.size() <= 64
+        && isValidSafeUrl(data.iconUrl)
+        && isValidSafeUrl(data.bannerUrl)
+        && isValidStringArray(data.screenshots, 8)
+        && data.accentTone in ['cyan', 'violet', 'blue']
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.downloadCount is number && data.downloadCount >= 0 && data.downloadCount <= 1000000000
+        && data.releaseDate is string && data.releaseDate.size() == 10 && data.releaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.published is bool
+        && data.featured is bool
+        && data.trending is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDownloadEvent(data) {
+      return data.keys().hasAll(['gameId', 'gameName', 'version', 'userId', 'downloadedAt'])
+        && data.keys().hasOnly(['gameId', 'gameName', 'version', 'userId', 'downloadedAt'])
+        && isValidId(data.gameId)
+        && data.gameName is string && data.gameName.size() >= 1 && data.gameName.size() <= 100
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && isValidId(data.userId)
+        && data.downloadedAt is timestamp;
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'ctaLabel', 'gameId', 'gameSlug', 'imageUrl',
+          'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'subtitle', 'ctaLabel', 'gameId', 'gameSlug', 'imageUrl',
+          'active', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.subtitle is string && data.subtitle.size() >= 4 && data.subtitle.size() <= 200
+        && data.ctaLabel is string && data.ctaLabel.size() >= 2 && data.ctaLabel.size() <= 40
+        && isValidId(data.gameId)
+        && isValidSlug(data.gameSlug)
+        && isValidSafeUrl(data.imageUrl)
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 99
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebsiteSettings(data) {
+      return data.keys().hasAll([
+          'siteName', 'tagline', 'heroTitle', 'heroSubtitle', 'contactEmail',
+          'maxUploadSizeMb', 'announcement', 'maintenanceMode', 'footerText', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'siteName', 'tagline', 'heroTitle', 'heroSubtitle', 'contactEmail',
+          'maxUploadSizeMb', 'announcement', 'maintenanceMode', 'footerText', 'updatedAt'
+        ])
+        && data.siteName is string && data.siteName.size() >= 2 && data.siteName.size() <= 60
+        && data.tagline is string && data.tagline.size() <= 120
+        && data.heroTitle is string && data.heroTitle.size() <= 120
+        && data.heroSubtitle is string && data.heroSubtitle.size() <= 220
+        && data.contactEmail is string && data.contactEmail.size() >= 5 && data.contactEmail.size() <= 160
+        && data.maxUploadSizeMb is number && data.maxUploadSizeMb >= 5 && data.maxUploadSizeMb <= 500
+        && data.announcement is string && data.announcement.size() <= 200
+        && data.maintenanceMode is bool
+        && data.footerText is string && data.footerText.size() <= 200
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll([
+          'senderName', 'senderEmail', 'subject', 'message', 'userId',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'senderName', 'senderEmail', 'subject', 'message', 'userId',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80
+        && data.senderEmail is string && data.senderEmail.size() >= 5 && data.senderEmail.size() <= 160
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 2000
+        && isValidId(data.userId)
+        && data.status in ['new', 'read', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules (Exhaustive Coverage) ---
+
+    // 1. Admins (strictly private RBAC directory)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'email'])
+        && isAdmin();
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // 2. Categories (publicly readable catalog taxonomy)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if existing().sortOrder >= 0;
+      allow create: if isVerified()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'type', 'sortOrder', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // 3. Games & Android Apps catalog
+    match /games/{gameId} {
+      allow get: if isValidId(gameId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isVerified()
+        && isValidId(gameId)
+        && isValidGame(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(gameId)
+        && isValidGame(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Admin full metadata update
+          (
+            isAdmin()
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'name', 'type', 'shortDescription', 'fullDescription', 'features',
+              'categoryId', 'categoryName', 'developer', 'version', 'fileSizeLabel',
+              'fileSizeBytes', 'androidRequirement', 'architecture', 'packageName',
+              'apkFileId', 'sha256', 'iconUrl', 'bannerUrl', 'screenshots', 'accentTone',
+              'rating', 'downloadCount', 'releaseDate', 'published', 'featured', 'trending',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Verified user single download increment (+1 only)
+          || (
+            existing().published == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount'])
+            && incoming().downloadCount == existing().downloadCount + 1
+          )
+        );
+      allow delete: if isValidId(gameId) && isAdmin();
+    }
+
+    // 4. Download Audit Log (immutable, atomic with game downloadCount increment)
+    match /downloads/{downloadId} {
+      allow get: if isValidId(downloadId) && isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(downloadId)
+        && isValidDownloadEvent(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().downloadedAt == request.time
+        && exists(/databases/$(database)/documents/games/$(incoming().gameId))
+        && get(/databases/$(database)/documents/games/$(incoming().gameId)).data.published == true
+        && getAfter(/databases/$(database)/documents/games/$(incoming().gameId)).data.downloadCount
+          == get(/databases/$(database)/documents/games/$(incoming().gameId)).data.downloadCount + 1;
+      allow update: if false;
+      allow delete: if isValidId(downloadId) && isAdmin();
+    }
+
+    // 5. Homepage Featured Banners
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isVerified()
+        && isValidId(bannerId)
+        && isValidBanner(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/games/$(incoming().gameId))
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(bannerId)
+        && isValidBanner(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'ctaLabel', 'gameId', 'gameSlug', 'imageUrl',
+          'active', 'sortOrder', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    // 6. Website Settings (singleton 'main' document readable publicly for storefront branding)
+    match /website_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidWebsiteSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidWebsiteSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteName', 'tagline', 'heroTitle', 'heroSubtitle', 'contactEmail',
+          'maxUploadSizeMb', 'announcement', 'maintenanceMode', 'footerText', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 7. Contact Messages (PII strictly isolated to sender or admin)
+    match /contact_messages/{messageId} {
+      allow get: if isValidId(messageId) && isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'resolved' || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+  }
+}

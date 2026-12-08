@@ -1,0 +1,8 @@
+{
+  "name": "RSG ESPORT",
+  "description": "RSG ESPORT — Premium Android Games & Apps Download Platform. YOUR GAMES. YOUR WORLD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
